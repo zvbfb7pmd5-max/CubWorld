@@ -1,0 +1,156 @@
+<!DOCTYPE html>
+<html lang="ru"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<title>VR Кубы</title>
+<style>
+html,body{margin:0;height:100%;overflow:hidden;background:#8fd0ee;font:600 14px -apple-system,system-ui,sans-serif;color:#fff;touch-action:none;-webkit-user-select:none}
+canvas{display:block}
+.glass{background:rgba(14,38,56,.55);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);border:1px solid rgba(255,255,255,.22)}
+#bar{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(10px + env(safe-area-inset-bottom));display:none;gap:4px;padding:6px;border-radius:22px;align-items:center}
+button{font:inherit;color:#fff;background:none;border:0;border-radius:16px;padding:10px}
+button:active,button.on{background:#19c3d6}
+#bar input{width:60px;accent-color:#19c3d6}
+#st{position:fixed;top:calc(10px + env(safe-area-inset-top));left:50%;transform:translateX(-50%);padding:7px 14px;border-radius:99px;white-space:nowrap;display:none}
+#start{position:fixed;inset:0;display:grid;place-content:center;text-align:center;padding:24px;background:linear-gradient(#5bbbe8,#c5ecf8)}
+#start div{padding:26px;border-radius:28px;max-width:300px}
+#go{background:#19c3d6;padding:14px 34px;font-size:17px}
+video{position:fixed;right:10px;top:60px;width:90px;border-radius:12px;opacity:0;pointer-events:none}
+</style></head><body>
+<video id="v" playsinline muted></video>
+<div id="st" class="glass"></div>
+<div id="bar" class="glass">
+<button id="add">+ Куб</button><button id="grav" class="on">Гравитация</button><button id="res">Заново</button><button id="cen">Центр</button><button id="pv">👁</button><button id="flip">🔄</button><input id="size" type="range" min="5" max="13" value="8" step=".5" aria-label="Размер руки">
+</div>
+<div id="start"><div class="glass"><h2>VR Кубы</h2><p>Телефон в левой руке, правую покажи камере. Щипок берёт куб, разжал пальцы — бросил.</p><button id="go">Начать</button></div></div>
+<script type="module">
+import * as THREE from 'https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js';
+import * as C from 'https://cdn.jsdelivr.net/npm/cannon-es@0.20.0/dist/cannon-es.js';
+const $=id=>document.getElementById(id), V=(x=0,y=0,z=0)=>new THREE.Vector3(x,y,z), v=$('v');
+const R=new THREE.WebGLRenderer({antialias:true});R.setPixelRatio(Math.min(devicePixelRatio,2));document.body.prepend(R.domElement);
+const S=new THREE.Scene(), cam=new THREE.PerspectiveCamera(65,1,.05,100);cam.position.set(0,1.6,0);cam.rotation.set(-.4,0,0);
+S.background=new THREE.Color('#8fd0ee');S.fog=new THREE.Fog('#b5e3f4',8,30);
+S.add(new THREE.HemisphereLight('#fff','#56707c',2.2));const sun=new THREE.DirectionalLight('#fff',1.2);sun.position.set(2,5,1);S.add(sun);
+function resize(){R.setSize(innerWidth,innerHeight);cam.aspect=innerWidth/innerHeight;cam.fov=cam.aspect<1?68:55;cam.updateProjectionMatrix()}
+addEventListener('resize',resize);resize();
+const mat=(c,o=1)=>new THREE.MeshLambertMaterial({color:c,transparent:o<1,opacity:o});
+function mesh(g,m,x,y,z,p=S){const o=new THREE.Mesh(g,m);o.position.set(x,y,z);p.add(o);return o}
+const box=(a,b,c)=>new THREE.BoxGeometry(a,b,c);
+// локация
+const TOP=1;
+mesh(box(5,.2,5),mat('#77797b'),0,TOP-.1,-1);
+for(let i=0;i<14;i++){const a=i/14*6.283,h=5+(i*7%5)*1.6;mesh(new THREE.CylinderGeometry(.5,1.5,h,4),mat(i%2?'#3f9bd6':'#69bde6',.75),Math.sin(a)*11,h/2-2,Math.cos(a)*11)}
+for(const s of[-1,1])for(let i=0;i<4;i++)mesh(box(.32,.3,.32),mat('#14b8c9'),s*2,TOP+.16+i*.31,-2.6).rotation.y=i*.35;
+mesh(new THREE.CylinderGeometry(.3,.33,.03,40),mat('#8b8e91'),.75,TOP+.015,-1.3);
+mesh(box(1,.01,.3),mat('#e8480f'),0,TOP+.006,-.55);
+for(let i=0;i<4;i++)mesh(box(.14,.012,.16),mat(i%2?'#222':'#eee'),-.3+i*.2,TOP+.009,-.55);
+// физика
+const W=new C.World({gravity:new C.Vec3(0,-6,0),allowSleep:false});W.solver.iterations=20;
+W.defaultContactMaterial.friction=.6;W.defaultContactMaterial.restitution=.15;
+const floor=new C.Body({mass:0,shape:new C.Box(new C.Vec3(2.5,.1,2.5))});floor.position.set(0,TOP-.1,-1);W.addBody(floor);
+const cubes=[],COL=['#ffe25a','#4ff2f2','#f3b6ff','#ffffff'];
+function addCube(s,x,y,z,c){
+ const g=new THREE.Group();S.add(g);mesh(box(s,s,s),mat('#64676b'),0,0,0,g);
+ const em=new THREE.MeshBasicMaterial({color:c}),t=s*.055,h=s/2;
+ for(const a of[-h,h])for(const b of[-h,h]){mesh(box(s+t,t,t),em,0,a,b,g);mesh(box(t,s+t,t),em,a,0,b,g);mesh(box(t,t,s+t),em,a,b,0,g)}
+ const body=new C.Body({mass:s*4,shape:new C.Box(new C.Vec3(h,h,h)),angularDamping:.2,linearDamping:.05});
+ body.position.set(x,y,z);W.addBody(body);cubes.push({g,body,s})}
+function reset(){held=null;for(const c of cubes){S.remove(c.g);W.removeBody(c.body)}cubes.length=0;
+ [[.2,0,.1,-1.1,2],[.16,0,.281,-1.1,1],[.11,0,.417,-1.1,2],[.17,-.45,.086,-1.1,0],[.1,-.32,.051,-.9,0],[.08,-.2,.041,-.95,0],[.18,.45,.091,-1.15,3]]
+ .forEach(([s,x,y,z,c])=>addCube(s,x,TOP+y,z,COL[c]))}
+// рука
+const skin=mat('#2b2c30'),rim=new THREE.MeshBasicMaterial({color:'#e79a9a',side:THREE.BackSide});
+const hand=new THREE.Group();hand.visible=false;S.add(hand);
+const cyl=new THREE.CylinderGeometry(1,1,1,10,1,true),ball=new THREE.SphereGeometry(1,12,8);
+const part=g=>[mesh(g,skin,0,0,0,hand),mesh(g,rim,0,0,0,hand)];
+const BONES=[[0,1],[1,2],[2,3],[3,4],[0,5],[5,6],[6,7],[7,8],[0,9],[9,10],[10,11],[11,12],[0,13],[13,14],[14,15],[15,16],[0,17],[17,18],[18,19],[19,20],[5,9],[9,13],[13,17],[2,5]];
+const bm=BONES.map(()=>part(cyl)),jm=[...Array(21)].map(()=>part(ball)),arm=part(new THREE.CylinderGeometry(.8,1.35,1,12,1,true));
+const UP=V(0,1,0);
+function bone(p,a,b,r){const d=b.clone().sub(a),l=d.length();d.normalize();p.forEach((m,i)=>{const k=i?r*1.14:r;m.position.copy(a).addScaledVector(d,l/2);m.quaternion.setFromUnitVectors(UP,d);m.scale.set(k,l,k)})}
+const tips=[4,8,12,16,20,9].map(()=>{const b=new C.Body({type:C.Body.KINEMATIC,shape:new C.Sphere(.02)});b.position.set(0,-9,0);W.addBody(b);return b});
+// сглаживание (One Euro)
+function euro(){let x,dx=0;return(n,dt)=>{if(x===undefined)return x=n;const al=f=>1/(1+1/(6.283*f*dt));dx+=al(1)*((n-x)/dt-dx);return x+=al(1.4+6*Math.abs(dx))*(n-x)}}
+let F,lm=null,wl=null,seen=0,lastT=0,landmarker,facing='environment',depth=.9,held=null,pinch=false,off=0;
+const newF=()=>F=[...Array(126)].map(euro);newF();
+function detect(now){
+ if(!landmarker||v.readyState<2||v.currentTime===lastT)return;lastT=v.currentTime;
+ const r=landmarker.detectForVideo(v,now);
+ if(!r.landmarks.length){if(now-seen>300){hand.visible=false;held=null;pinch=false;tips.forEach(b=>b.position.set(0,-9,0));$('st').textContent='Покажи руку камере';if(lm){lm=null;newF()}}return}
+ const dt=Math.min((now-seen)/1000,.1)||.03;seen=now;const m=facing==='user'?-1:1;
+ lm=r.landmarks[0].map((p,i)=>({x:F[i*2](m<0?1-p.x:p.x,dt),y:F[i*2+1](p.y,dt)}));
+ wl=r.worldLandmarks[0].map((p,i)=>V(F[42+i*3](p.x*m,dt),F[43+i*3](-p.y,dt),F[44+i*3](-p.z,dt)));
+ $('st').textContent=held?'Куб в руке':'Щипок — взять куб'}
+function screen(p){const s=Math.max(innerWidth/v.videoWidth,innerHeight/v.videoHeight),w=v.videoWidth*s,h=v.videoHeight*s;
+ return{x:((p.x*w-(w-innerWidth)/2)/innerWidth*2-1)*1.15,y:-((p.y*h-(h-innerHeight)/2)/innerHeight*2-1)*1.15}}
+function at(n,d){const dir=V(n.x,n.y,.5).unproject(cam).sub(cam.position);const f=cam.getWorldDirection(V());return dir.multiplyScalar(d/dir.dot(f)).add(cam.position)}
+const zOf=p=>p.clone().sub(cam.position).dot(cam.getWorldDirection(V()));
+const mid=(a,b)=>({x:(a.x+b.x)/2,y:(a.y+b.y)/2});
+let palmQ=new THREE.Quaternion(),size0=1;
+function updateHand(dt){
+ if(!lm)return;hand.visible=true;
+ const aim=screen(mid(lm[4],lm[8])),len=wl[0].distanceTo(wl[9]);
+ const ratio=wl[4].distanceTo(wl[8])/len,apparent=Math.hypot((lm[9].x-lm[0].x)*v.videoWidth,(lm[9].y-lm[0].y)*v.videoHeight)||1;
+ let near=null,best=1e9;
+ for(const c of cubes){const p=c.g.position.clone().project(cam);if(p.z>1)continue;
+  const d=Math.hypot((p.x-aim.x)*cam.aspect,p.y-aim.y),rad=c.s/zOf(c.g.position)/Math.tan(cam.fov*Math.PI/360);
+  if(d<rad*1.2+.04&&d<best){best=d;near=c}}
+ const was=pinch;pinch=was?ratio<.6:ratio<.38;
+ let want=near?zOf(near.g.position):.9;
+ if(held)want=THREE.MathUtils.clamp(held.z*Math.pow(size0/apparent,.8),.45,1.8);
+ depth+=(THREE.MathUtils.clamp(want,.45,1.8)-depth)*Math.min(1,dt*10);
+ // размер на экране всегда один и тот же
+ const k=$('size').value/100*2*depth*Math.tan(cam.fov*Math.PI/360)/len;
+ const centre=wl[0].clone().add(wl[5]).add(wl[17]).divideScalar(3);
+ const sc=screen({x:(lm[0].x+lm[5].x+lm[17].x)/3,y:(lm[0].y+lm[5].y+lm[17].y)/3}),anchor=at(sc,depth);
+ const P=wl.map(p=>p.clone().sub(centre).multiplyScalar(k).applyQuaternion(cam.quaternion).add(anchor));
+ const r=len*k*.13;
+ BONES.forEach(([a,b],i)=>bone(bm[i],P[a],P[b],i>19?r*1.35:r));
+ P.forEach((p,i)=>jm[i].forEach((o,j)=>{o.position.copy(p);o.scale.setScalar(r*(j?1.14:1.02))}));
+ bone(arm,P[0],at({x:sc.x+.55,y:-1.6},depth*.8),r*2);
+ const X=P[5].clone().sub(P[17]).normalize(),Y=P[9].clone().sub(P[0]).normalize(),Z=X.clone().cross(Y).normalize();
+ palmQ.setFromRotationMatrix(new THREE.Matrix4().makeBasis(Y.clone().cross(Z),Y,Z));
+ const grip=P[4].clone().add(P[8]).multiplyScalar(.5);
+ if(pinch&&!was&&near){held={c:near,z:depth,q:palmQ.clone().invert().multiply(near.g.quaternion),o:near.g.position.clone().sub(grip).clampLength(0,near.s*.6)};size0=apparent}
+ if(!pinch)held=null;
+ if(held)held.t=grip.add(held.o);
+ [4,8,12,16,20,9].forEach((j,i)=>{const b=tips[i],p=P[j];b.collisionResponse=!pinch;
+  if(b.position.y<-5)b.position.copy(p);
+  b.velocity.set((p.x-b.position.x)/dt,(p.y-b.position.y)/dt,(p.z-b.position.z)/dt);
+  if(b.velocity.length()>3)b.velocity.scale(3/b.velocity.length(),b.velocity);b.shapes[0].radius=r*1.3;b.shapes[0].updateBoundingSphereRadius();b.updateBoundingRadius()})}
+function hold(){if(!held)return;const b=held.c.body,t=held.t;
+ b.velocity.set((t.x-b.position.x)*18,(t.y-b.position.y)*18,(t.z-b.position.z)*18);
+ if(b.velocity.length()>5)b.velocity.scale(5/b.velocity.length(),b.velocity);
+ b.quaternion.copy(palmQ.clone().multiply(held.q));b.angularVelocity.set(0,0,0)}
+// гироскоп
+const zee=V(0,0,1),q1=new THREE.Quaternion(-Math.SQRT1_2,0,0,Math.SQRT1_2),gq=new THREE.Quaternion(),e=new THREE.Euler();let gyro=false,centred=false;
+function onOrient(o){if(o.alpha===null)return;const d=Math.PI/180;
+ gq.setFromEuler(e.set(o.beta*d,o.alpha*d,-o.gamma*d,'YXZ')).multiply(q1).multiply(new THREE.Quaternion().setFromAxisAngle(zee,-(screenAngle()*d)));
+ gyro=true;if(!centred){centred=true;center()}}
+const screenAngle=()=>window.screen.orientation?.angle??window.orientation??0;
+function center(){const f=V(0,0,-1).applyQuaternion(gq);off=-Math.atan2(-f.x,-f.z)}
+let px,py;R.domElement.onpointermove=ev=>{if(!gyro&&ev.buttons){cam.rotation.order='YXZ';cam.rotation.y+=(ev.clientX-px)*.005;cam.rotation.x+=(ev.clientY-py)*.005}px=ev.clientX;py=ev.clientY};
+R.domElement.onpointerdown=ev=>{px=ev.clientX;py=ev.clientY};
+async function camera(){v.srcObject?.getTracks().forEach(t=>t.stop());
+ v.srcObject=await navigator.mediaDevices.getUserMedia({video:{facingMode:facing,width:{ideal:640},height:{ideal:480}}});await v.play();v.style.transform=facing==='user'?'scaleX(-1)':''}
+$('go').onclick=async()=>{const st=$('st');
+ try{
+  if(window.DeviceOrientationEvent?.requestPermission)await DeviceOrientationEvent.requestPermission().catch(()=>{});
+  addEventListener('deviceorientation',onOrient);
+  $('go').textContent='Загрузка…';await camera();
+  const M=await import('https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/vision_bundle.mjs');
+  const fs=await M.FilesetResolver.forVisionTasks('https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm');
+  landmarker=await M.HandLandmarker.createFromOptions(fs,{baseOptions:{modelAssetPath:'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task',delegate:'GPU'},runningMode:'VIDEO',numHands:1});
+  $('start').remove();$('bar').style.display='flex';st.style.display='block';st.textContent='Покажи руку камере';
+ }catch(err){$('go').textContent='Повторить';$('start').querySelector('p').textContent='Не запустилось: '+err.message+'. Открой сайт по https и разреши камеру.'}};
+$('add').onclick=()=>{const p=at({x:0,y:.1},1);addCube(.1+Math.random()*.08,p.x,Math.max(p.y,TOP+.3),p.z,COL[cubes.length%4])};
+$('grav').onclick=ev=>{const on=ev.target.classList.toggle('on');W.gravity.y=on?-6:0;cubes.forEach(c=>{c.body.linearDamping=on?.05:.5;c.body.angularDamping=on?.2:.5})};
+$('res').onclick=reset;$('cen').onclick=center;
+$('pv').onclick=()=>v.style.opacity=v.style.opacity==='0.85'?0:.85;
+$('flip').onclick=()=>{facing=facing==='user'?'environment':'user';newF();camera()};
+reset();
+let prev=performance.now();const yawQ=new THREE.Quaternion();
+R.setAnimationLoop(now=>{const dt=Math.max(.001,Math.min((now-prev)/1000,.05));prev=now;
+ if(gyro)cam.quaternion.slerp(yawQ.setFromAxisAngle(UP,off).multiply(gq),Math.min(1,dt*22));
+ cam.updateMatrixWorld();detect(now);updateHand(dt);hold();W.step(1/90,dt,4);
+ for(const c of cubes){const b=c.body;if(b.position.y<-1||b.position.length()>9){b.position.set(0,TOP+.6,-1);b.velocity.setZero()}c.g.position.copy(b.position);c.g.quaternion.copy(b.quaternion)}
+ R.render(S,cam)});
+</script></body></html>
